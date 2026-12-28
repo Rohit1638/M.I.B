@@ -50,38 +50,39 @@ export default function ExportShare({ report }) {
   const [sent,       setSent]       = useState({ email: false, wa: false })
 
   async function handleEmail() {
-    if (!email) { toast.error('Please enter an email address'); return }
+    if (sending) return
+    if (!email.trim()) { toast.error('Please enter an email address'); return }
     setSending(true)
     try {
       await axios.post('/api/send-email', {
         report_id: report.report_id,
-        recipient_email: email,
+        recipient_email: email.trim(),
         recipient_name: 'Entrepreneur',
       })
       setSent(s => ({ ...s, email: true }))
-      toast.success('Report sent to your inbox! 📬')
-      setTimeout(() => setEmailModal(false), 1200)
+      toast.success('Email accepted for delivery.')
+      setEmailModal(false)
     } catch (err) {
-      toast.error(err.response?.data?.detail || 'Failed to send email.')
+      toast.error(typeof err.response?.data?.detail === 'string' ? err.response.data.detail : 'Check the email address and try again.')
     } finally {
       setSending(false)
     }
   }
 
   async function handleWhatsApp() {
-    if (!phone) { toast.error('Please enter your phone number'); return }
-    const normalized = phone.startsWith('+') ? phone : `+91${phone}`
+    if (sending) return
+    if (!phone.trim()) { toast.error('Please enter your phone number'); return }
     setSending(true)
     try {
       await axios.post('/api/send-whatsapp', {
         report_id: report.report_id,
-        phone_number: normalized,
+        phone_number: phone.trim(),
       })
       setSent(s => ({ ...s, wa: true }))
-      toast.success('Report sent to WhatsApp! 💬')
-      setTimeout(() => setWaModal(false), 1200)
+      toast.success('WhatsApp summary accepted for delivery.')
+      setWaModal(false)
     } catch (err) {
-      toast.error(err.response?.data?.detail || 'Failed to send WhatsApp message.')
+      toast.error(typeof err.response?.data?.detail === 'string' ? err.response.data.detail : 'Failed to send WhatsApp message.')
     } finally {
       setSending(false)
     }
@@ -115,21 +116,21 @@ export default function ExportShare({ report }) {
 
           <button onClick={() => setEmailModal(true)} className={btnClass(sent.email)}>
             {sent.email
-              ? <><Check size={18} /> Sent to Email</>
+              ? <><Check size={18} /> Email submitted</>
               : <><Mail size={18} className="text-brand-500" /> Send to Email</>
             }
           </button>
 
           <button onClick={() => setWaModal(true)} className={btnClass(sent.wa)}>
             {sent.wa
-              ? <><Check size={18} /> Sent to WhatsApp</>
+              ? <><Check size={18} /> WhatsApp queued</>
               : <><MessageCircle size={18} className="text-green-500" /> Send to WhatsApp</>
             }
           </button>
         </div>
 
         <p className="text-xs text-gray-400 mt-5">
-          WhatsApp requires Twilio sandbox setup · Email requires SMTP configuration in backend .env
+          Email includes the full report as JSON. WhatsApp sends a short summary.
         </p>
       </motion.section>
 

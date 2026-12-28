@@ -12,9 +12,10 @@ from datetime import datetime
 from typing import Optional
 
 import httpx
-from fastapi import FastAPI, HTTPException, BackgroundTasks
+from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
-from pydantic import BaseModel
+from sharing import deliver_email, deliver_whatsapp
+from pydantic import EmailStr, BaseModel
 
 from bi_system import run as bi_run, normalize, display_name
 
@@ -55,7 +56,7 @@ class AnalyzeRequest(BaseModel):
 
 class EmailRequest(BaseModel):
     report_id: str
-    recipient_email: str
+    recipient_email: EmailStr
     recipient_name: Optional[str] = "Entrepreneur"
 
 
@@ -79,48 +80,6 @@ def _report_id(location: str, btype: str) -> str:
     raw = f"{location.lower().strip()}:{btype.lower().strip()}"
     return hashlib.md5(raw.encode()).hexdigest()[:12]
 
-
-def _build_report_payload(report: dict) -> dict:
-    """
-    Build a clean, structured payload for N8N to use in email / WhatsApp templates.
-    All raw data is included so N8N can format it however you like.
-    """
-    v  = report["business_viability"]
-    pr = report["pricing_analysis"]
-    return {
-        "report_id":          report.get("report_id"),
-        "business":           report.get("business_type_display"),
-        "location":           report.get("location"),
-        "viability_label":    v["label"],
-        "viability_score":    v["viability_score"],
-        "viability_explain":  v.get("explanation", ""),
-        "median_price":       pr["median_price"],
-        "entry_price":        pr.get("optimal_entry_price", 0),
-        "price_tier":         pr.get("price_tier", ""),
-        "total_competitors":  report["total_competitors"],
-        "market_gaps":        report.get("market_gaps", [])[:5],
-        "strategy":           report.get("final_suggestions", [])[:5],
-        "top_competitors":    [
-            {
-                "name":         c["name"],
-                "rating":       c["rating"],
-                "review_count": c["review_count"],
-                "score":        c["score"],
-                "strengths":    c.get("strengths", [])[:2],
-                "weaknesses":   c.get("weaknesses", [])[:2],
-            }
-            for c in report.get("competitors", [])[:5]
-        ],
-        "generated_at": datetime.now().strftime("%d %b %Y %H:%M"),
-    }
-
-
-async def _call_n8n(webhook_url: str, payload: dict) -> dict:
-    """Fire a POST to an N8N webhook and return its response."""
-    async with httpx.AsyncClient(timeout=15) as client:
-        resp = await client.post(webhook_url, json=payload)
-        resp.raise_for_status()
-        return resp.json() if resp.text else {"status": "ok"}
 
 
 def _gemini_models() -> list[str]:
@@ -260,61 +219,23 @@ def analyze(req: AnalyzeRequest):
     return report
 
 
-# ── 2. SEND EMAIL via N8N ─────────────────────────────────────────────────────
+def _shared_report(report_id: str) -> dict:
+    report = _report_cache.get(report_id)
+    if not report:
+        raise HTTPException(404, "Report unavailable. Run the analysis again.")
+    return report
+
+
 @app.post("/api/send-email")
-async def send_email(req: EmailRequest, background_tasks: BackgroundTasks):
-    """
-    Trigger N8N email workflow.
-    Set N8N_EMAIL_WEBHOOK in your .env to the webhook URL from N8N.
-    """
-    report = _report_cache.get(req.report_id)
-    if not report:
-        raise HTTPException(status_code=404, detail="Report not found. Run /api/analyze first.")
-
-    webhook_url = os.getenv("N8N_EMAIL_WEBHOOK", "")
-    if not webhook_url:
-        raise HTTPException(
-            status_code=503,
-            detail="N8N_EMAIL_WEBHOOK not configured in .env"
-        )
-
-    payload = {
-        "recipient_email": req.recipient_email,
-        "recipient_name":  req.recipient_name or "Entrepreneur",
-        "report":          _build_report_payload(report),
-    }
-
-    background_tasks.add_task(_call_n8n, webhook_url, payload)
-    return {"status": "queued", "message": f"Email will be sent to {req.recipient_email} via N8N"}
+def send_email(req: EmailRequest):
+    deliver_email(_shared_report(req.report_id), req.recipient_email)
+    return {"status": "accepted"}
 
 
-# ── 3. SEND WHATSAPP via N8N ──────────────────────────────────────────────────
 @app.post("/api/send-whatsapp")
-async def send_whatsapp(req: WhatsAppRequest):
-    """
-    Trigger N8N WhatsApp workflow.
-    Set N8N_WHATSAPP_WEBHOOK in your .env to the webhook URL from N8N.
-    """
-    report = _report_cache.get(req.report_id)
-    if not report:
-        raise HTTPException(status_code=404, detail="Report not found.")
-
-    webhook_url = os.getenv("N8N_WHATSAPP_WEBHOOK", "")
-    if not webhook_url:
-        raise HTTPException(
-            status_code=503,
-            detail="N8N_WHATSAPP_WEBHOOK not configured in .env"
-        )
-
-    normalized_phone = req.phone_number if req.phone_number.startswith("+") else f"+91{req.phone_number}"
-
-    payload = {
-        "phone_number": normalized_phone,
-        "report":       _build_report_payload(report),
-    }
-
-    result = await _call_n8n(webhook_url, payload)
-    return {"status": "sent", "n8n_response": result}
+def send_whatsapp(req: WhatsAppRequest):
+    deliver_whatsapp(_shared_report(req.report_id), req.phone_number)
+    return {"status": "accepted"}
 
 
 # ── 4. AI CHAT ────────────────────────────────────────────────────────────────
