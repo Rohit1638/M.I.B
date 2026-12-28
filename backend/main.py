@@ -433,7 +433,7 @@ def analyze(req: AnalyzeRequest):
         "serpapi_key":     req.serpapi_key or os.getenv("SERPAPI_KEY"),
         "mongo_uri":       os.getenv("MONGO_URI"),
         "max_results":     min(req.max_results or 20, 50),
-        "output_dir":      "output",
+        "output_dir":      "/tmp/output" if os.getenv("VERCEL") else "output",
         "budget_range":    req.budget_range,
         "target_audience": req.target_audience,
     }
