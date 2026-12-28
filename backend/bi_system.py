@@ -376,12 +376,137 @@ def _hotspot_from_serpapi(r: dict) -> float:
     rs += (rat-1)/4*3 + (1.0 if r.get("sponsored") else 0) + (1.0 if rev>100 else 0)
     return round(min(10.0, max(1.0, rs)), 1)
 
-def _parse_raw(r: dict, bt: str) -> dict:
+def _norm_loc(text: str) -> str:
+    t = re.sub(r"[^a-z0-9]+", " ", (text or "").lower())
+    t = t.replace("annanagar", "anna nagar").replace("pspark", "ps park")
+    return re.sub(r"\s+", " ", t).strip()
+
+
+_LANDMARK_WORDS = (
+    "park", "road", "street", "avenue", "junction", "temple", "mall",
+    "market", "block", "colony", "tower", "stand", "circle", "bridge",
+)
+
+
+def _specific_place(location: str) -> str:
+    parts = [p.strip() for p in re.split(r"[,/]", location or "") if p.strip()]
+    return _norm_loc(parts[0] if parts else location)
+
+
+def _is_landmark(location: str) -> bool:
+    specific = _specific_place(location)
+    return any(word in specific.split() or word in specific for word in _LANDMARK_WORDS)
+
+
+def _haversine_km(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
+    radius = 6371.0
+    p1, p2 = math.radians(lat1), math.radians(lat2)
+    dphi = math.radians(lat2 - lat1)
+    dlmb = math.radians(lon2 - lon1)
+    a = math.sin(dphi / 2) ** 2 + math.cos(p1) * math.cos(p2) * math.sin(dlmb / 2) ** 2
+    return 2 * radius * math.asin(min(1.0, math.sqrt(a)))
+
+
+def _search_radius_km(location: str) -> float:
+    return 1.8 if _is_landmark(location) else 4.0
+
+
+def _address_matches_place(address: str, location: str) -> bool:
+    specific = _specific_place(location)
+    addr = _norm_loc(address)
+    if not specific or not addr:
+        return False
+    if specific in addr:
+        return True
+    words = [w for w in specific.split() if w not in {"the", "near", "in", "at"}]
+    if len(words) >= 2:
+        return all(w in addr.split() or w in addr for w in words)
+    return bool(words) and len(words[0]) >= 5 and words[0] in addr
+
+
+def _mark_major_competitors(shops: list[dict]) -> None:
+    """Well-reviewed businesses are the ones a new shop actually has to beat."""
+    for shop in shops:
+        rating = float(shop.get("rating") or 0)
+        reviews = int(shop.get("review_count") or 0)
+        major = rating >= 4.3 and reviews >= 100
+        shop["is_major"] = major
+        shop["major_reason"] = (
+            f"Well reviewed · {rating:.1f}★ · {reviews} reviews" if major else ""
+        )
+
+
+def _geocode_location(location: str, api_key: str) -> dict | None:
+    if not _REQUESTS:
+        return None
+    try:
+        resp = requests.get(
+            SERPAPI_URL,
+            params={
+                "engine": "google_maps",
+                "q": location,
+                "type": "search",
+                "hl": "en",
+                "gl": "in",
+                "api_key": api_key,
+            },
+            timeout=15,
+        )
+        resp.raise_for_status()
+        data = resp.json()
+    except Exception as exc:
+        print(f"  [serpapi] Geocode failed: {exc}")
+        return None
+
+    candidates: list[dict] = []
+    place = data.get("place_results") or {}
+    if place.get("gps_coordinates"):
+        candidates.append(place)
+    candidates.extend(data.get("local_results") or [])
+
+    specific = _specific_place(location)
+    best = None
+    best_score = -1
+    for item in candidates:
+        gps = item.get("gps_coordinates") or {}
+        lat, lng = gps.get("latitude"), gps.get("longitude")
+        if lat is None or lng is None:
+            continue
+        title = _norm_loc(item.get("title") or "")
+        addr = _norm_loc(item.get("address") or "")
+        blob = f"{title} {addr}"
+        score = 0
+        if specific and specific in blob:
+            score += 6
+        for word in specific.split():
+            if len(word) >= 3 and word in blob:
+                score += 1
+        if score > best_score:
+            best_score = score
+            best = {
+                "query": location,
+                "label": item.get("title") or location,
+                "address": item.get("address") or location,
+                "lat": float(lat),
+                "lng": float(lng),
+                "radius_km": _search_radius_km(location),
+                "zoom": "16z" if _is_landmark(location) else "14z",
+            }
+    if best:
+        print(f"  [serpapi] Centered on {best['label']} @ {best['lat']:.5f},{best['lng']:.5f}")
+    return best
+
+
+def _parse_raw(r: dict, bt: str, center: dict | None = None) -> dict:
     c = r.get("gps_coordinates") or {}; pl = {"$":1,"$$":2,"$$$":3,"$$$$":4}.get(r.get("price","$$"),2)
     name = r.get("title","Unknown")
     rc   = int(r.get("reviews",0) or 0)
     lat, lng = c.get("latitude"), c.get("longitude")
-    return {"name": name, "location": r.get("address",""),
+    distance = None
+    if center and lat is not None and lng is not None:
+        distance = round(_haversine_km(center["lat"], center["lng"], float(lat), float(lng)), 2)
+    address = r.get("address", "")
+    return {"name": name, "location": address,
             "coordinates": [lat, lng],
             # Keep provider facts separate from simulated services and pricing.
             "map_details": {
@@ -394,31 +519,76 @@ def _parse_raw(r: dict, bt: str) -> dict:
             "price_level": pl, "business_subtype": r.get("type", bt),
             "hotspot_score": _hotspot_from_serpapi(r),
             "services": _mock_svcs(bt, name), "reviews": _mock_revs(bt, name, rc),
-            "data_source": "serpapi"}
+            "data_source": "serpapi",
+            "distance_km": distance,
+            "at_specified_place": _address_matches_place(address, (center or {}).get("query", ""))}
 
-def _serpapi_fetch(location: str, bt: str, api_key: str, max_r: int) -> list[dict]:
+
+def _keep_nearby(shops: list[dict], center: dict, location: str) -> list[dict]:
+    radius = center["radius_km"]
+    on_site = [s for s in shops if s.get("at_specified_place")]
+    near = [s for s in shops if s.get("distance_km") is not None and s["distance_km"] <= radius]
+    chosen = {id(s) for s in on_site}
+    merged = list(on_site)
+    for shop in sorted(near, key=lambda s: s.get("distance_km") or 99):
+        if id(shop) not in chosen:
+            merged.append(shop)
+            chosen.add(id(shop))
+    if len(merged) >= 5:
+        return merged
+    wider = radius * 2
+    for shop in sorted(shops, key=lambda s: s.get("distance_km") if s.get("distance_km") is not None else 99):
+        dist = shop.get("distance_km")
+        if dist is None or dist > wider or id(shop) in chosen:
+            continue
+        merged.append(shop)
+        chosen.add(id(shop))
+        if len(merged) >= 8:
+            break
+    return merged or shops[:8]
+
+
+def _serpapi_fetch(location: str, bt: str, api_key: str, max_r: int) -> tuple[list[dict], dict | None]:
     if not _REQUESTS:
-        print("  [serpapi] requests library missing."); return []
+        print("  [serpapi] requests library missing."); return [], None
+    center = _geocode_location(location, api_key)
     results: list[dict] = []; seen: set = set()
-    for query in [f"{bt} in {location}", f"{get_search_terms(bt)[1] if len(get_search_terms(bt))>1 else bt} near {location}"]:
-        if len(results) >= max_r: break
+    queries = [f"{bt} near {location}", f"{bt} in {location}"]
+    synonym = get_search_terms(bt)
+    if len(synonym) > 1:
+        queries.append(f"{synonym[1]} near {location}")
+    for query in queries:
+        if len(results) >= max(max_r * 2, 20):
+            break
         try:
             print(f"  [serpapi] → '{query}'")
-            resp = requests.get(SERPAPI_URL,
-                                params={"engine":"google_maps","q":query,"type":"search",
-                                        "api_key":api_key,"hl":"en","num":20},
-                                timeout=15)
+            params = {
+                "engine": "google_maps", "q": query, "type": "search",
+                "api_key": api_key, "hl": "en", "gl": "in", "num": 20,
+            }
+            if center:
+                params["ll"] = f"@{center['lat']},{center['lng']},{center['zoom']}"
+            resp = requests.get(SERPAPI_URL, params=params, timeout=15)
             resp.raise_for_status()
-            for r in resp.json().get("local_results",[]):
-                name = r.get("title","")
-                if name in seen: continue
-                seen.add(name); results.append(_parse_raw(r, bt))
-                if len(results) >= max_r: break
-            print(f"  [serpapi] ✓ {len(results)} results so far")
-            time.sleep(0.5)
+            for r in resp.json().get("local_results", []):
+                name = r.get("title", "")
+                if not name or name in seen:
+                    continue
+                seen.add(name)
+                results.append(_parse_raw(r, bt, center))
+            print(f"  [serpapi] ✓ {len(results)} raw results so far")
+            time.sleep(0.4)
         except Exception as e:
             print(f"  [serpapi] Error: {e}"); break
-    return results
+
+    if center and results:
+        results = _keep_nearby(results, center, location)
+        results.sort(key=lambda s: (
+            0 if s.get("at_specified_place") else 1,
+            s.get("distance_km") if s.get("distance_km") is not None else 99,
+        ))
+        print(f"  [serpapi] ✓ {len(results)} kept within ~{center['radius_km']} km of {center['label']}")
+    return results[:max_r], center
 
 def _mock_shops(location: str, bt: str, n: int) -> list[dict]:
     disp = display_name(bt); rng = random.Random(_seed(f"{location}:{bt}"))
@@ -443,17 +613,22 @@ def _mock_shops(location: str, bt: str, n: int) -> list[dict]:
                       "price_level": rng.randint(1,3), "business_subtype": disp,
                       "hotspot_score": round(rng.uniform(3.0,9.5),1),
                       "services": _mock_svcs(bt, nm), "reviews": _mock_revs(bt, nm, rc),
-                      "data_source": "mock"})
+                      "data_source": "mock", "distance_km": None,
+                      "at_specified_place": True})
     return shops
 
-def fetch_shops(location: str, bt: str, api_key: str|None=None, max_r: int=20) -> list[dict]:
+def fetch_shops(location: str, bt: str, api_key: str|None=None, max_r: int=20) -> tuple[list[dict], dict | None]:
     print(f"\n[fetch] Business: '{display_name(bt)}' | Location: '{location}'")
     print(f"[fetch] Source: {'SerpAPI live' if api_key else 'Mock data (no key)'}")
     if api_key:
-        shops = _serpapi_fetch(location, bt, api_key, max_r)
-        if shops: return shops
+        shops, center = _serpapi_fetch(location, bt, api_key, max_r)
+        if shops:
+            _mark_major_competitors(shops)
+            return shops, center
         print("  [fetch] SerpAPI returned 0 results — using mock data.")
-    return _mock_shops(location, bt, max_r)
+    shops = _mock_shops(location, bt, max_r)
+    _mark_major_competitors(shops)
+    return shops, None
 
 
 # ═══════════════════════════════════════════════════════════════════════════
@@ -586,18 +761,37 @@ def detect_gaps(shops, bt):
     return gaps or ["No major gaps. Differentiate on quality, speed, or experience."]
 
 # F. Location Intelligence
-def analyze_location(shops, bt):
+def analyze_location(shops, bt, center: dict | None = None):
     min_hs=_profile(bt)["min_hs"]
     ranked=sorted(shops, key=lambda s:s.get("hotspot_score",0), reverse=True)
-    best=ranked[0] if ranked else {}; hs=best.get("hotspot_score",0); loc=best.get("location","Unknown")
+    best=ranked[0] if ranked else {}; hs=best.get("hotspot_score",0)
     viable=hs>=min_hs
-    rec=(f"'{loc}' (hotspot {hs}/10) {'meets' if viable else 'does NOT meet'} min of {min_hs} "
-         f"for a {display_name(bt)}.")
-    if not viable: rec+=" Consider a higher-footfall area or main road frontage."
+    if center:
+        loc = center.get("address") or center.get("label") or "Unknown"
+        rec = (
+            f"Results are centered on {center.get('label')} "
+            f"({loc}), within {center.get('radius_km')} km of the location you entered."
+        )
+        if best:
+            dist = best.get("distance_km")
+            dist_txt = f", {dist} km away" if dist is not None else ""
+            rec += (
+                f" Highest footfall nearby is {best.get('name')}{dist_txt} "
+                f"(hotspot {hs}/10)."
+            )
+    else:
+        loc=best.get("location","Unknown")
+        rec=(f"'{loc}' (hotspot {hs}/10) {'meets' if viable else 'does NOT meet'} min of {min_hs} "
+             f"for a {display_name(bt)}.")
+    if not viable: rec+=" Consider a higher-footfall spot on the same road or junction."
     return {"recommended_location":loc,"hotspot_score":hs,"minimum_required":min_hs,
             "location_viable":viable,"recommendation":rec,
+            "resolved_label": (center or {}).get("label"),
+            "radius_km": (center or {}).get("radius_km"),
             "hotspot_ranking":[{"name":s["name"],"location":s.get("location",""),
-                                 "hotspot_score":s.get("hotspot_score",0),"rating":s.get("rating",0)}
+                                 "hotspot_score":s.get("hotspot_score",0),"rating":s.get("rating",0),
+                                 "distance_km": s.get("distance_km"),
+                                 "is_major": s.get("is_major", False)}
                                 for s in ranked]}
 
 # G. Viability Prediction
@@ -620,8 +814,18 @@ def predict_viability(shops, pricing, location):
                                            "pricing":price,"location":loc_s}}}
 
 # H. Strategy
-def generate_strategy(shops, best_svc, worst_svc, gaps, pricing, viability, bt):
+def generate_strategy(shops, best_svc, worst_svc, gaps, pricing, viability, bt, financial_analysis=None):
     diffs=_profile(bt)["diff"]; sugg=[]
+    if financial_analysis:
+        flags = financial_analysis.get("risk_flags") or []
+        emi = financial_analysis.get("emi") or 0
+        runway = financial_analysis.get("runway_months") or 0
+        if flags:
+            if emi:
+                sugg.append(f"RISK: EMI is ₹{round(emi):,}/month. High-interest debt will pressure cash flow.")
+            if any(f in flags for f in ("HIGH_RENT", "HIGH_EMI_BURDEN", "LOW_RUNWAY", "THIN_CASH_BUFFER")):
+                sugg.append("LEAN LAUNCH: Start home-based or chair-rental instead of a high-rent storefront.")
+            sugg.append(f"RUNWAY: Cash lasts about {round(runway, 1)} months at the current burn.")
     if best_svc:
         sugg.append(f"LEAD WITH: {', '.join(best_svc[:3])} — highest demand. Make these your marketing focus.")
     for g in gaps[:2]: sugg.append(f"QUICK WIN: {g}")
@@ -802,13 +1006,18 @@ def run(config: dict) -> dict:
     max_r    = config.get("max_results", 20); out = config.get("output_dir","output")
 
     # Fetch
-    shops = fetch_shops(location, bt, api_key=api_key, max_r=max_r)
+    shops, search_area = fetch_shops(location, bt, api_key=api_key, max_r=max_r)
     print(f"\n[pipeline] ✓ {len(shops)} competitors fetched")
     if not shops: print("[pipeline] ERROR: No shops. Aborting."); sys.exit(1)
 
     # Score
     print("[pipeline] Scoring ...")
     scored = score_competitors(shops)
+    scored.sort(key=lambda s: (
+        0 if s.get("is_major") else 1,
+        -(s.get("review_count") or 0) if s.get("is_major") else 0,
+        -s.get("score", 0),
+    ))
 
     # Analyse
     print("[pipeline] Analysing ...")
@@ -816,7 +1025,7 @@ def run(config: dict) -> dict:
     pricing   = analyze_pricing(scored)
     demand    = analyze_demand(scored, bt)
     gaps      = detect_gaps(scored, bt)
-    location_i = analyze_location(scored, bt)
+    location_i = analyze_location(scored, bt, search_area)
     viability  = predict_viability(scored, pricing, location_i)
     strategy   = generate_strategy(scored, best_svc, worst_svc, gaps, pricing, viability, bt)
 
@@ -829,13 +1038,19 @@ def run(config: dict) -> dict:
         "hotspot_score": s.get("hotspot_score",0), "phone": s.get("phone",""),
         "url": s.get("url",""), "business_subtype": s.get("business_subtype",""),
         "strengths": s.get("strengths",[]), "weaknesses": s.get("weaknesses",[]),
-        "map_details": s.get("map_details"),
         "data_source": s.get("data_source","mock"),
+        "map_details": s.get("map_details"),
+        "distance_km": s.get("distance_km"),
+        "is_major": bool(s.get("is_major")),
+        "major_reason": s.get("major_reason") or "",
+        "at_specified_place": bool(s.get("at_specified_place")),
     } for s in scored]
 
     report = {
         "location": location, "business_type": bt,
         "business_type_display": display_name(bt),
+        "search_area": search_area,
+        "major_competitors": sum(1 for c in competitors if c.get("is_major")),
         "total_competitors": len(scored),
         "competitors": competitors,
         "best_services": best_svc, "worst_services": worst_svc,

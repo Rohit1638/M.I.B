@@ -235,11 +235,11 @@ Match this visual language. Do not introduce a second design system.
 
 Implement in this order: **A → B → C**.
 
-Feature B depends on analyze/report contracts. Feature C can reuse Feature B math.
+Feature B depends on analyze/report contracts.
 
 ### Feature A — Voice and natural text intake with auto-fill
 
-**Status:** `TODO`
+**Status:** `DONE`
 
 Users can:
 
@@ -269,7 +269,7 @@ Frontend:
 
 ### Feature B — Personalized financial viability engine with fallback
 
-**Status:** `TODO`
+**Status:** `DONE`
 
 Extend `POST /api/analyze` with optional:
 
@@ -296,19 +296,9 @@ Rules:
 
 ### Feature C — AI financial what-if simulator
 
-**Status:** `TODO`
+**Status:** `REMOVED`
 
-Interactive simulator for new or existing businesses.
-
-Users can:
-
-- Enter investment, selling price, demand, rent, operating expenses
-- Change one variable and instantly see revenue, expenses, profit, break-even
-- Compare multiple saved scenarios
-- Describe a scenario in natural language
-- Get Gemini insights, risks, and recommendations
-
-Math stays in Python or a shared deterministic frontend calculator that matches the backend formulas. Gemini explains; it does not calculate the official numbers.
+The What-if Simulator was removed from the product. Do not reintroduce `/simulator`, `/api/simulate`, `/api/simulate/parse`, `/api/simulate/insight`, `Simulator.jsx`, or `simulate_scenario()` unless the user asks for it again.
 
 ---
 
@@ -321,7 +311,7 @@ Math stays in Python or a shared deterministic frontend calculator that matches 
 5. Do not reintroduce OpenAI unless the user later provides a working OpenAI key and asks for Whisper specifically.
 6. Do not implement Twilio/SMTP/N8N as part of A/B/C unless asked.
 7. Do not commit secrets.
-8. After UI changes, verify in the browser: landing → analyze → parse/autofill → report → chat, plus simulator if Feature C is in scope.
+8. After UI changes, verify in the browser: landing → analyze → parse/autofill → report → chat.
 9. Update this file’s checkboxes when a feature is actually done.
 
 ---
@@ -351,10 +341,10 @@ Oneshot of all remaining features is allowed if the user prompt says to implemen
 
 ### Shared prep
 
-- [ ] Add `python-multipart` is already present; use it for audio upload.
-- [ ] Create `backend/finance.py` for deterministic money math so analyze, strategy, and simulator share one implementation.
-- [ ] Create `backend/llm.py` or keep Gemini helpers in `main.py`. Prefer extracting Gemini helpers only if `main.py` becomes hard to follow.
-- [ ] Add Pydantic models in `main.py` or `backend/schemas.py`.
+- [x] Add `python-multipart` is already present; use it for audio upload.
+- [x] Create `backend/finance.py` for deterministic money math so analyze and strategy share one implementation.
+- [x] Create `backend/llm.py` or keep Gemini helpers in `main.py`. Prefer extracting Gemini helpers only if `main.py` becomes hard to follow.
+- [x] Add Pydantic models in `main.py` or `backend/schemas.py`.
 
 Suggested `finance.py` public functions:
 
@@ -362,7 +352,6 @@ Suggested `finance.py` public functions:
 def monthly_emi(principal: float, annual_rate_pct: float, tenure_months: int) -> float: ...
 def compute_financials(financials: dict, median_price: float, business_type: str) -> dict: ...
 def blend_viability(market_score: float, financial_score: float) -> dict: ...
-def simulate_scenario(inputs: dict) -> dict: ...
 ```
 
 ### 6.1 Feature A plan — parse input and auto-fill
@@ -456,11 +445,11 @@ These can live under “Add optional details”.
 
 #### Feature A verification
 
-- [ ] `POST /api/parse-input` with the salon/Anna Nagar/5L/10L/12%/3 years sentence extracts location, salon, 500000, 1000000, 12, 36
-- [ ] Empty parse does not call analyze
-- [ ] Form remains editable after autofill
-- [ ] Market-only analyze still works if the user ignores the natural-language box
-- [ ] Browser: type sentence → parse → fields fill → user can edit → generate report
+- [x] `POST /api/parse-input` with the salon/Anna Nagar/5L/10L/12%/3 years sentence extracts location, salon, 500000, 1000000, 12, 36
+- [x] Empty parse does not call analyze
+- [x] Form remains editable after autofill
+- [x] Market-only analyze still works if the user ignores the natural-language box
+- [x] Browser: type sentence → parse → fields fill → user can edit → generate report
 
 When all Feature A checks pass, mark Feature A `DONE`.
 
@@ -633,13 +622,13 @@ If live SerpAPI market score is not near 82, that is fine. The important proof i
 
 #### Feature B verification
 
-- [ ] Analyze without financials returns `mode: "market_only"` and the old UI still works
-- [ ] EMI for `P=1000000`, `12%`, `36` months is about `₹33214` (allow ₹1 rounding)
-- [ ] Analyze with financials returns EMI, burn, break-even, runway, financial score, blended score
-- [ ] Strategy includes at least one financial risk/lean-launch line when flags fire
-- [ ] Report page shows side-by-side scores and break-even chart
-- [ ] Chat can answer “Can I afford this loan?” using the cached financial report
-- [ ] Browser regression: old market-only path still generates a report
+- [x] Analyze without financials returns `mode: "market_only"` and the old UI still works
+- [x] EMI for `P=1000000`, `12%`, `36` months is about `₹33214` (allow ₹1 rounding)
+- [x] Analyze with financials returns EMI, burn, break-even, runway, financial score, blended score
+- [x] Strategy includes at least one financial risk/lean-launch line when flags fire
+- [x] Report page shows side-by-side scores and break-even chart
+- [x] Chat can answer “Can I afford this loan?” using the cached financial report
+- [x] Browser regression: old market-only path still generates a report
 
 When all Feature B checks pass, mark Feature B `DONE`.
 
@@ -647,82 +636,7 @@ When all Feature B checks pass, mark Feature B `DONE`.
 
 ### 6.3 Feature C plan — what-if simulator
 
-#### Backend
-
-Add:
-
-- `POST /api/simulate`  
-  Deterministic calculator. No Gemini required.
-
-```json
-{
-  "mode": "new_business",
-  "initial_investment": 800000,
-  "selling_price": 750,
-  "customers_per_day": 18,
-  "operating_days": 26,
-  "monthly_rent": 40000,
-  "monthly_ops": 35000,
-  "variable_cost_ratio": 0.35,
-  "loan_amount": 0,
-  "interest_rate": 0,
-  "loan_tenure_months": 0
-}
-```
-
-Return:
-
-```json
-{
-  "monthly_revenue": 0,
-  "monthly_expenses": 0,
-  "monthly_profit": 0,
-  "break_even_customers_per_day": 0,
-  "runway_months": 0,
-  "emi": 0
-}
-```
-
-- `POST /api/simulate/insight`  
-  Input: current scenario + optional natural language + optional `report_id`  
-  Backend first recalculates numbers, then asks Gemini to explain risks and recommendations using those numbers.  
-  Gemini must be told to use the provided figures and not invent new EMI/profit values.
-
-Support `mode: "existing_business"` with historical monthly revenue/expenses if the user has them. If historicals are present, use them as the baseline and apply the user’s deltas.
-
-Optional: `POST /api/simulate/parse` or reuse `/api/parse-input` plus a simulator-specific extractor for sentences like `what if rent goes up 20% and I cut price to 699`.
-
-#### Frontend
-
-Add route `/simulator` and a nav entry from Landing and Report.
-
-UI blocks:
-
-1. Mode toggle: New business / Existing business
-2. Input sliders/fields for price, demand, rent, ops, investment
-3. Instant result cards: revenue, expenses, profit, break-even
-4. Scenario compare: save up to 3 scenarios in React state and show a grouped bar chart
-5. Natural language box: “What if I raise price by 10%?”
-6. Gemini insight panel
-
-If the user arrived from a report, prefill:
-
-- selling price ← median or entry price
-- rent ← `financials.expected_monthly_rent` if present
-- investment ← starting capital + loan
-
-Keep calculations instant. Recalculate on every input change by calling `/api/simulate` or by duplicating the same formulas in a tiny frontend helper. If duplicated, the backend remains the source of truth for saved/compared results.
-
-#### Feature C verification
-
-- [ ] Changing price or demand updates profit without a page reload
-- [ ] Two saved scenarios can be compared on a chart
-- [ ] Natural language “increase rent by 10000” updates inputs or returns a recalculated scenario
-- [ ] Gemini insight cites the computed profit/break-even, not unrelated numbers
-- [ ] Existing-business mode works with historical revenue and expenses
-- [ ] Browser: open simulator from report, tweak a slider, read insight
-
-When all Feature C checks pass, mark Feature C `DONE`.
+Feature C is `REMOVED`. Skip this section. Do not add simulator routes, pages, or APIs.
 
 ---
 
@@ -739,12 +653,12 @@ Update this board as work completes.
 
 ### Expansion features
 
-- [ ] **Feature A** — Voice/text intake + `/api/parse-input` + form auto-fill  
-  Status: `TODO`
-- [ ] **Feature B** — Financial viability engine + fallback + report charts + strategy flags  
-  Status: `TODO`
-- [ ] **Feature C** — What-if simulator + Gemini insights  
-  Status: `TODO`
+- [x] **Feature A** — Voice/text intake + `/api/parse-input` + form auto-fill  
+  Status: `DONE`
+- [x] **Feature B** — Financial viability engine + fallback + report charts + strategy flags  
+  Status: `DONE`
+- [x] **Feature C** — What-if simulator + Gemini insights  
+  Status: `REMOVED`
 
 ### Out of scope unless separately requested
 
@@ -761,21 +675,24 @@ Add one line per finished feature:
 YYYY-MM-DD — Feature X DONE — short verification note
 ```
 
+2026-12-28 — Feature A DONE — parse-input extracted salon/Anna Nagar/500000/1000000/12/36; browser autofill stayed editable and did not auto-run analyze; market-only report and chat still worked.
+2026-12-28 — Feature B DONE — EMI 33214.31; market-only fallback kept; red-flag salon loan dropped financial readiness to 37 and strategy added RISK/LEAN LAUNCH/RUNWAY; report chart and chat verified.
+2026-12-28 — Feature C DONE — simulate updated profit on price/demand changes; two scenarios compared; “increase rent by 10000” raised rent to 50000; insight cited official profit; existing-business mode and report prefill verified.
+2026-12-28 — Feature C REMOVED — What-if Simulator page, nav buttons, `/simulator` route, and `/api/simulate*` endpoints were deleted.
+
 ---
 
 ## 8. Suggested file changes
 
 | File | Feature | Change |
 |---|---|---|
-| `backend/finance.py` | B, C | New deterministic finance module |
-| `backend/main.py` | A, B, C | New routes, analyze extension, chat context |
+| `backend/finance.py` | B | New deterministic finance module |
+| `backend/main.py` | A, B | New routes, analyze extension, chat context |
 | `backend/bi_system.py` | B | Optional financial-aware `generate_strategy()` |
 | `backend/requirements.txt` | A | Only if a new package is truly needed |
 | `frontend/src/pages/InputPage.jsx` | A, B | NL box, mic, financial fields, autofill |
 | `frontend/src/pages/Report.jsx` | B | Score split, risk flags, break-even chart |
-| `frontend/src/pages/Simulator.jsx` | C | New page |
-| `frontend/src/App.jsx` | C | `/simulator` route |
-| `frontend/src/pages/Landing.jsx` | A/C | Entry points |
+| `frontend/src/pages/Landing.jsx` | A | Entry points |
 | `LLM_IMPLEMENTATION.md` | all | Mark status done |
 
 ---
@@ -798,7 +715,7 @@ Current facts:
 
 Your job:
 1. Implement every feature in LLM_IMPLEMENTATION.md whose status is not DONE.
-2. Follow the order Feature A, then Feature B, then Feature C.
+2. Follow the order Feature A, then Feature B. Feature C is removed; do not reimplement it.
 3. Use the oneshot plan, schemas, and formulas in that file. Do not invent a different design.
 4. Keep market-only fallback when financials are absent.
 5. Keep all EMI, burn, break-even, runway, and scores deterministic. Gemini may parse language and explain results, but must not calculate official financial metrics.
@@ -817,10 +734,9 @@ Start by reading LLM_IMPLEMENTATION.md and the current backend/main.py, backend/
 
 The expansion is complete only when:
 
-- Feature A, B, and C are all `DONE` in this file
+- Feature A and B are `DONE` in this file, and Feature C remains `REMOVED`
 - A user can speak or type a messy Indian-English idea, review the extracted form, and run analysis
 - Analysis without money details still returns the original market report
 - Analysis with money details shows market vs financial vs blended scores
 - Strategy changes when financial risk is high
-- The simulator can compare scenarios and explain them with Gemini
 - The red-flag demo is possible: strong market score, weak financial readiness, blended warning

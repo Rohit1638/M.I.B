@@ -37,6 +37,20 @@
   }
 }
 
+#report-page-content .card,
+#report-page-content .pdf-keep {
+  break-inside: avoid;
+  page-break-inside: avoid;
+}
+
+.pdf-only {
+  position: fixed;
+  left: -120vw;
+  top: 0;
+  width: min(72rem, calc(100vw - 3rem));
+  pointer-events: none;
+}
+
 /* Scrollbar */
 ::-webkit-scrollbar { width: 6px; }
 ::-webkit-scrollbar-track { @apply bg-warm-100 dark:bg-gray-900; }

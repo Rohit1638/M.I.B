@@ -11,19 +11,22 @@ const MapView = lazy(() => import('./MapView'))
 export default function CompetitorMap({ report }) {
   const demo = !report.myBusiness && (!report.competitors?.length ||
     report.competitors.every(c => c.data_source === 'mock'))
-  const [position, setPosition] = useState(null)
   const [filters, setFilters] = useState(defaults)
   const [selectedId, select] = useState(null)
   const list = useRef(null)
   const all = useMemo(() => {
     if (demo) return decorate(sample)
-    const data = fromReport({ ...report, competitors: report.competitors ?? [] })
-    return decorate(data.map(b => b.isMine ? { ...b, ...position } : b))
-  }, [report, position, demo])
-  const visible = useMemo(() => all.filter(b => matches(b, filters)), [all, filters])
+    return decorate(fromReport({ ...report, competitors: report.competitors ?? [] }))
+  }, [report, demo])
+  const visible = useMemo(
+    () => all.filter(b => matches(b, filters) && !(b.isMine && !located(b))),
+    [all, filters],
+  )
   const buildings = useMemo(() => visible.filter(located), [visible])
   const selected = visible.find(b => b.id === selectedId)
-  const services = [...new Set(all.slice(1).flatMap(b => b.services ?? []))].sort()
+  const competitorCount = visible.filter(b => !b.isMine).length
+  const services = [...new Set(all.filter(b => !b.isMine).flatMap(b => b.services ?? []))].sort()
+  const ownerLocated = located(all.find(b => b.isMine))
 
   useEffect(() => {
     if (!selected) return
@@ -48,31 +51,13 @@ export default function CompetitorMap({ report }) {
     <div className="flex items-center flex-wrap gap-3">
       <MapPinned className="text-orange-400" />
       <h2 className="font-display text-2xl">Competitor Map</h2>
-      {demo ? <span className="text-amber-300 text-sm">Sample data · fictional locations</span> :
-        <details className="text-sm w-full">
-          <summary className="text-orange-300 cursor-pointer">
-            {located(all[0]) ? 'Edit my location' : 'Set my location to enable distances and radius'}
-          </summary>
-          <form className="flex flex-wrap items-center gap-2 mt-2" onSubmit={e => {
-            e.preventDefault()
-            const form = e.currentTarget
-            setPosition({ lat: Number(form.elements.lat.value), lng: Number(form.elements.lng.value) })
-            select(null)
-            form.parentElement.open = false
-          }}>
-            <input aria-label="Latitude" placeholder="Latitude" name="lat" type="number" step="any" required
-              min="-85.051129" max="85.051129" defaultValue={all[0].lat} />
-            <input aria-label="Longitude" placeholder="Longitude" name="lng" type="number" step="any" required
-              min="-180" max="180" defaultValue={all[0].lng} />
-            <button className="text-orange-300 p-2">Apply coordinates</button>
-          </form>
-        </details>}
+      {demo && <span className="text-amber-300 text-sm">Sample data · fictional locations</span>}
     </div>
-    <FilterBar {...{ filters, change, services }} hasOwner={located(all[0])} />
+    <FilterBar {...{ filters, change, services }} hasOwner={ownerLocated} />
     <div className="cm-layout">
       <div className="cm-list" ref={list}>
         <p className="text-slate-400 text-xs px-3 py-2" role="status">
-          {visible.length === 1 ? 'No matching competitors' : `${visible.length - 1} competitors`}
+          {competitorCount === 0 ? 'No matching competitors' : `${competitorCount} competitors`}
         </p>
         {visible.map(b => <button key={b.id} aria-pressed={selectedId === b.id}
           onClick={() => select(b.id)}>
@@ -81,7 +66,7 @@ export default function CompetitorMap({ report }) {
             <strong className="block truncate">{b.isMine ? `You · ${b.name}` : b.name}</strong>
             <span className="block text-xs text-slate-300 mt-1">
               {[b.rating != null && `${b.rating} ★`, b.score != null && `${b.score}/10`,
-                !located(b) ? 'Location unavailable' : b.distance != null && `${b.distance.toFixed(2)} km`]
+                b.distance != null && `${b.distance.toFixed(2)} km`]
                 .filter(Boolean).join(' · ')}
             </span>
           </span>
@@ -95,7 +80,7 @@ export default function CompetitorMap({ report }) {
       </div>
     </div>
     <footer>
-      <span><i className="bg-orange-400" />You</span>
+      {ownerLocated && <span><i className="bg-orange-400" />You</span>}
       <span><i className="bg-blue-400" />Competitor</span>
       <span><i className="bg-yellow-400" />Top score</span>
       <span>Height: 40–140 m by score (0–10) · Unscored: 90 m</span>
