@@ -377,11 +377,18 @@ def _hotspot_from_serpapi(r: dict) -> float:
     return round(min(10.0, max(1.0, rs)), 1)
 
 def _parse_raw(r: dict, bt: str) -> dict:
-    c = r.get("gps_coordinates", {}); pl = {"$":1,"$$":2,"$$$":3,"$$$$":4}.get(r.get("price","$$"),2)
+    c = r.get("gps_coordinates") or {}; pl = {"$":1,"$$":2,"$$$":3,"$$$$":4}.get(r.get("price","$$"),2)
     name = r.get("title","Unknown")
     rc   = int(r.get("reviews",0) or 0)
+    lat, lng = c.get("latitude"), c.get("longitude")
     return {"name": name, "location": r.get("address",""),
-            "coordinates": [c.get("latitude",0.0), c.get("longitude",0.0)],
+            "coordinates": [lat, lng],
+            # Keep provider facts separate from simulated services and pricing.
+            "map_details": {
+                "lat": lat, "lng": lng, "priceRange": r.get("price"),
+                "services": r.get("service_options") or r.get("services"),
+                "rating": r.get("rating"), "reviewCount": r.get("reviews"),
+            },
             "url": r.get("website", r.get("link","")), "phone": r.get("phone",""),
             "rating": float(r.get("rating",0) or 0), "review_count": rc,
             "price_level": pl, "business_subtype": r.get("type", bt),
@@ -822,6 +829,7 @@ def run(config: dict) -> dict:
         "hotspot_score": s.get("hotspot_score",0), "phone": s.get("phone",""),
         "url": s.get("url",""), "business_subtype": s.get("business_subtype",""),
         "strengths": s.get("strengths",[]), "weaknesses": s.get("weaknesses",[]),
+        "map_details": s.get("map_details"),
         "data_source": s.get("data_source","mock"),
     } for s in scored]
 

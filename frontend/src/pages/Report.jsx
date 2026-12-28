@@ -9,6 +9,7 @@ import {
   ArrowLeft, Star, TrendingUp, Zap, MapPin, BarChart2,
   Download, Mail, MessageCircle, Phone
 } from 'lucide-react'
+import CompetitorMap from '../components/competitor-map/CompetitorMap'
 import ExportShare from '../components/ExportShare'
 
 const fade = { hidden: { opacity: 0, y: 20 }, show: { opacity: 1, y: 0 } }
@@ -166,6 +167,8 @@ export default function Report({ report }) {
             {v?.explanation}
           </p>
         </motion.section>
+
+        <CompetitorMap key={report.report_id} report={report} />
 
         {/* ── 2. Competitors ── */}
         <motion.section variants={fade} initial="hidden" animate="show" transition={{ delay: 0.1 }}>
