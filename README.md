@@ -1,4 +1,4 @@
-# 📊 Market Intelligence AI — Full Stack App
+# 📊 Market Intelligence AI 
 
 An AI-powered market analysis tool built with **FastAPI** (backend) + **React + Vite** (frontend).
 
